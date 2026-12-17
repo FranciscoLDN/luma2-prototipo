@@ -117,11 +117,11 @@ const SIGNS=[
 let mode="title"; // title | play | dialogue | map | pause | power | end
 let S=null;       // estado do jogo (salvável + sessão)
 function freshState(){
-  return { x:240,y:900,vx:0,vy:0,face:1,hp:5,maxHp:5,onGround:false,coyote:0,jumps:0,invuln:0,
+  return { x:240,y:900,vx:0,vy:0,face:1,hp:8,maxHp:8,onGround:false,coyote:0,jumps:0,invuln:0,
     punchT:0,punchCD:0,swing:0,animT:0,deadT:0,
     doubleJump:false,bossDefeated:false,crystal:false,shortcut:false,completed:false,
     checkpoint:0,shells:{},shellCount:0,time:0,talked:false,
-    boss:{x:5450,y:980,hp:6,maxHp:6,state:"sleep",t:0,face:-1,vx:0,vy:0,hitSwing:-1,pattern:0,active:false,dead:false},
+    boss:{x:5450,y:980,hp:4,maxHp:4,state:"sleep",t:0,face:-1,vx:0,vy:0,hitSwing:-1,pattern:0,active:false,dead:false,tiredHits:0,flashT:0},
     enemies:[
       {kind:"crab",x:1080,y:980,min:980,max:1330,dir:1,hp:2,alive:true,hitSwing:-1},
       {kind:"turtle",x:2220,y:980,min:2050,max:2400,dir:-1,hp:2,alive:true,hitSwing:-1},
@@ -283,7 +283,7 @@ function advanceDialogue(){ dlgI++; sfx("shell"); if(dlgI>=dlgLines.length){ mod
 /* ---------- dano / respawn ---------- */
 function hurtPlayer(dmg,kx,respawn){
   if(S.invuln>0&&!respawn)return;
-  S.hp-=dmg; S.invuln=1.2; sfx("hurt"); S.shake=Math.max(S.shake,8);
+  S.hp-=dmg; S.invuln=1.6; sfx("hurt"); S.shake=Math.max(S.shake,8);
   burst(S.x,S.y-40,10,"#ff8a7a",180);
   if(S.hp<=0||respawn){
     const cp=CHECKPOINTS[S.checkpoint]||CHECKPOINTS[0];
@@ -295,61 +295,72 @@ function hurtPlayer(dmg,kx,respawn){
 function snapCam(){ S.camX=clamp(S.x-VW/2,0,Math.max(0,WORLD_W-VW)); S.camY=clamp(S.y-VH*0.70,0,Math.max(0,WORLD_H-VH)); }
 
 /* ---------- chefe ---------- */
+const BOSS_TIRED_TIME=4.5, BOSS_HITS_PER_TIRED=2;
+function enterBossTired(){
+  const b=S.boss; b.state="tired"; b.t=BOSS_TIRED_TIME; b.tiredHits=0;
+}
 function updateBoss(dt){
   const b=S.boss; if(b.dead)return;
-  b.t-=dt;
+  b.t-=dt; if(b.flashT>0)b.flashT-=dt;
   if(!b.active){
     if(S.x>ARENA.trigger&&!S.bossDefeated){
-      b.active=true; b.state="roar"; b.t=1.2; sfx("roar"); S.shake=14;
+      b.active=true; b.state="roar"; b.t=1.2; sfx("roar"); S.shake=14; if(S.hp<S.maxHp){S.hp=S.maxHp; floater(S.x,S.y-130,"Corações restaurados ❤️","#ffb7c9");}
       floater(b.x,b.y-260,"Capitão Tubarão!","#ffd9a0"); showObjective();
     } else return;
   }
   const dx=S.x-b.x; if(b.state!=="charge"&&b.state!=="slamAir")b.face=dx>=0?1:-1;
   switch(b.state){
-    case "roar": if(b.t<=0){ b.state="stalk"; b.t=1.1; } break;
+    case "roar": if(b.t<=0){ b.state="stalk"; b.t=1.3; } break;
     case "stalk":
       b.x+=clamp(dx,-1,1)*95*dt;
       if(b.t<=0){ const p=b.pattern++%3;
-        if(p===0){ b.state="chargeTele"; b.t=0.7; }
-        else if(p===1){ b.state="slamTele"; b.t=0.6; }
-        else { b.state="spoutTele"; b.t=0.8;
-          S.spouts=[-160,0,160].map(o=>({x:clamp(S.x+o,ARENA.left+80,ARENA.right-80),t:0.8,phase:"tele"})); }
+        if(p===0){ b.state="chargeTele"; b.t=0.85; }
+        else if(p===1){ b.state="slamTele"; b.t=0.75; }
+        else { b.state="spoutTele"; b.t=0.95;
+          S.spouts=[-160,0,160].map(o=>({x:clamp(S.x+o,ARENA.left+80,ARENA.right-80),t:0.95,phase:"tele"})); }
       } break;
-    case "chargeTele": b.x+= (Math.random()-0.5)*4; if(b.t<=0){ b.state="charge"; b.t=0.85; b.vx=b.face*560; sfx("roar"); } break;
+    case "chargeTele": b.x+= (Math.random()-0.5)*4; if(b.t<=0){ b.state="charge"; b.t=0.85; b.vx=b.face*500; sfx("roar"); } break;
     case "charge":
       b.x+=b.vx*dt;
       if(b.x<ARENA.left+90){b.x=ARENA.left+90;b.t=0;} if(b.x>ARENA.right-90){b.x=ARENA.right-90;b.t=0;}
       if(Math.random()<0.5)burst(b.x-b.face*60,b.y-6,2,"#e8d9b0",120);
-      if(b.t<=0){ b.state="tired"; b.t=3.0; floater(b.x,b.y-250,"Cansado! Soco agora!","#ffe27a"); }
+      if(b.t<=0)enterBossTired();
       break;
     case "slamTele": if(b.t<=0){ b.state="slamAir"; b.vy=-950; b.vx=clamp(dx,-420,420)*1.15; sfx("jump"); } break;
     case "slamAir":
       b.vy+=1900*dt; b.x+=b.vx*dt; b.y+=b.vy*dt;
-      if(b.y>=980){ b.y=980; b.state="tired"; b.t=3.0; S.shake=16; sfx("hit");
-        burst(b.x,b.y,26,"#e8d9b0",300); floater(b.x,b.y-250,"Cansado! Soco agora!","#ffe27a");
-        if(S.onGround&&Math.abs(S.x-b.x)<260)hurtPlayer(1,(S.x<b.x?-1:1)*380,false);
+      if(b.y>=980){ b.y=980; enterBossTired(); S.shake=16; sfx("hit");
+        burst(b.x,b.y,26,"#e8d9b0",300);
+        if(S.onGround&&Math.abs(S.x-b.x)<220)hurtPlayer(1,(S.x<b.x?-1:1)*380,false);
       } break;
     case "spoutTele": if(b.t<=0){ b.state="spoutWait"; b.t=1.5; sfx("roar"); } break;
-    case "spoutWait": if(b.t<=0){ b.state="tired"; b.t=3.0; floater(b.x,b.y-250,"Cansado! Soco agora!","#ffe27a"); } break;
-    case "tired": if(b.t<=0){ b.state="stalk"; b.t=0.9; } break;
+    case "spoutWait": if(b.t<=0)enterBossTired(); break;
+    case "tired": if(b.t<=0){ b.state="stalk"; b.t=1.1; } break;
     case "hurt": if(b.t<=0){ b.state="stalk"; b.t=0.8; } break;
   }
   // jatos de água
   for(const sp of S.spouts){ sp.t-=dt;
     if(sp.phase==="tele"&&sp.t<=0){ sp.phase="up"; sp.t=0.75; burst(sp.x,980,18,"#7fe3ff",320); }
-    else if(sp.phase==="up"){ if(Math.abs(S.x-sp.x)<42&&S.y>760)hurtPlayer(1,(S.x<sp.x?-1:1)*300,false); }
+    else if(sp.phase==="up"){ if(Math.abs(S.x-sp.x)<36&&S.y>760)hurtPlayer(1,(S.x<sp.x?-1:1)*300,false); }
   }
   S.spouts=S.spouts.filter(sp=>!(sp.phase==="up"&&sp.t<=0));
   // contato com o corpo
-  if(b.state!=="tired"&&overlap(S.x-20,S.y-72,40,72,b.x-62,b.y-185,124,185))
+  if(b.state!=="tired"&&overlap(S.x-20,S.y-72,40,72,b.x-52,b.y-170,104,170))
     hurtPlayer(1,(S.x<b.x?-1:1)*420,false);
 }
 function hitBoss(){
   const b=S.boss;
   if(b.state==="tired"){
-    b.hp--; b.state="hurt"; b.t=0.55; sfx("hit"); S.shake=10;
-    burst(b.x,b.y-120,18,"#ffe27a",260); floater(b.x,b.y-250,"Acertou! "+b.hp+" restantes","#ffe27a");
-    if(b.hp<=0)defeatBoss();
+    b.hp--; b.tiredHits++; b.flashT=0.4; sfx("hit"); S.shake=10;
+    burst(b.x,b.y-120,22,"#ffe27a",280);
+    if(b.hp<=0){ defeatBoss(); return; }
+    if(b.tiredHits>=BOSS_HITS_PER_TIRED){
+      b.state="hurt"; b.t=0.55;
+      floater(b.x,b.y-250,"Acertou! "+b.hp+" de vida restantes","#ffe27a");
+    } else {
+      b.t=Math.max(b.t,1.6); // tempo de sobra para o segundo soco
+      floater(b.x,b.y-250,"Acertou! Mais um soco!","#ffe27a");
+    }
   } else { sfx("clang"); floater(b.x,b.y-250,"Blindado! Espera ele cansar…","#cfe9ff"); burst(b.x-b.face*70,b.y-120,6,"#cfe9ff",160); }
 }
 function defeatBoss(){
@@ -402,7 +413,7 @@ function update(dt){
   S.vy=Math.min(1150,S.vy+1850*dt);
 
   // soco
-  if(pressed.punch&&S.punchCD<=0){ S.punchT=0.2; S.punchCD=0.36; S.swing++; sfx("punch"); }
+  if(pressed.punch&&S.punchCD<=0){ S.punchT=0.2; S.punchCD=0.30; S.swing++; sfx("punch"); }
   if(S.punchT>0.08){
     const hx=S.x+S.face*52, hy=S.y-52;
     for(const e of S.enemies){ if(e.alive&&e.hitSwing!==S.swing&&Math.abs(e.x-hx)<62&&Math.abs((e.y-36)-hy)<72){
@@ -411,7 +422,7 @@ function update(dt){
       else floater(e.x,e.y-110,"Ai!","#fff");
     } }
     const b=S.boss;
-    if(!b.dead&&b.active&&b.hitSwing!==S.swing&&Math.abs(b.x-hx)<105&&Math.abs((b.y-100)-hy)<130){ b.hitSwing=S.swing; hitBoss(); }
+    if(!b.dead&&b.active&&b.hitSwing!==S.swing&&Math.abs(b.x-hx)<130&&Math.abs((b.y-100)-hy)<150){ b.hitSwing=S.swing; hitBoss(); }
   }
 
   // física + colisão
@@ -438,7 +449,7 @@ function update(dt){
 
   // checkpoints
   CHECKPOINTS.forEach((cp,i)=>{ if(Math.abs(S.x-cp.x)<55&&Math.abs(S.y-cp.y)<90&&S.checkpoint!==i){
-    S.checkpoint=i; floater(cp.x,cp.y-150,"Checkpoint ✓","#bff3ff"); sfx("shell"); saveGame(); } });
+    S.checkpoint=i; const healed=S.hp<S.maxHp; S.hp=S.maxHp; floater(cp.x,cp.y-150,healed?"Checkpoint ✓ Vida restaurada ❤️":"Checkpoint ✓","#bff3ff"); sfx("shell"); saveGame(); } });
 
   // conchas
   SHELL_POS.forEach((p,i)=>{ if(!S.shells[i]&&Math.abs(S.x-p[0])<46&&Math.abs((S.y-40)-p[1])<64){
@@ -744,12 +755,14 @@ function drawBoss(t){
   if(b.state==="tired")ctx.rotate(b.face*0.10+Math.sin(t*5)*0.03);
   if(b.state==="chargeTele"||b.state==="slamTele")ctx.translate((Math.random()-0.5)*6,0);
   ctx.translate(-x,-y);
-  const flash=b.state==="hurt"&&Math.sin(t*40)>0;
+  const flash=(b.state==="hurt"||b.flashT>0)&&Math.sin(t*40)>0;
   if(!drawSprite("boss",x,y,208,b.face<0,flash?0.55:1))text("🦈",x,y-90,130,"#fff");
   ctx.restore();
   if(b.state==="tired"){ for(let i=0;i<3;i++){ const a=t*4+i*2.1;
       text("⭐",x+Math.cos(a)*58,y-228+Math.sin(a)*12,26,"#ffe27a"); }
-    text("CANSADO — SOCO!",x,y-268,24,"#ffe27a"); }
+    text("CANSADO — SOCO 2x!",x,y-272,27,"#ffe27a");
+    ctx.fillStyle="rgba(0,0,0,.5)"; rr(x-78,y-252,156,12,6); ctx.fill();
+    ctx.fillStyle="#ffe27a"; rr(x-75,y-249,150*clamp(b.t/4.5,0,1),6,3); ctx.fill(); }
   if(b.state==="chargeTele")text("⚠ ele vai avançar!",x,y-248,22,"#ffb0a0");
   if(b.state==="slamTele")text("⚠ ele vai pular!",x,y-248,22,"#ffb0a0");
   if(!b.active&&S.x>4200)text("💤 Capitão Tubarão",x,y-248,22,"#eaf7ff");
@@ -794,7 +807,7 @@ function drawHUD(t){
     const g=ctx.createLinearGradient(x,0,x+w,0); g.addColorStop(0,"#ff5f4b"); g.addColorStop(1,"#ffb03a");
     ctx.fillStyle=g; if(b.hp>0){ rr(x,y,w*b.hp/b.maxHp,18,9); ctx.fill(); }
     ctx.strokeStyle="rgba(255,255,255,.7)"; ctx.lineWidth=2; rr(x,y,w,18,9); ctx.stroke();
-    text(b.state==="tired"?"CANSADO — acerte o soco!":"espere ele cansar para socar",VW/2,y+44,17,"#eaf7ff");
+    text(b.state==="tired"?"CANSADO — acerte 2 socos!":"espere ele cansar para socar",VW/2,y+44,17,"#eaf7ff");
   }
   // dica de contexto
   if(mode==="play"&&!S.doubleJump&&S.x>1180&&S.x<1600&&S.y>900)
@@ -928,11 +941,11 @@ if("serviceWorker" in navigator){ addEventListener("load",()=>navigator.serviceW
 window.__LUMA2_TEST__={
   snapshot:()=>({mode,x:Math.round(S.x),y:Math.round(S.y),hp:S.hp,doubleJump:S.doubleJump,
     bossDefeated:S.bossDefeated,crystal:S.crystal,shortcut:S.shortcut,completed:S.completed,
-    bossActive:S.boss.active,bossState:S.boss.state,bossHp:S.boss.hp,bossX:Math.round(S.boss.x),shells:S.shellCount,checkpoint:S.checkpoint}),
+    maxHp:S.maxHp,bossActive:S.boss.active,bossState:S.boss.state,bossHp:S.boss.hp,bossMaxHp:S.boss.maxHp,bossTiredHits:S.boss.tiredHits,bossT:+S.boss.t.toFixed(2),bossX:Math.round(S.boss.x),shells:S.shellCount,checkpoint:S.checkpoint}),
   teleport:(x,y)=>{ S.x=x; S.y=y; S.vx=0; S.vy=0; snapCam(); },
   start:()=>{ if(mode==="title")startFromTitle(1); },
   setInvulnerable:v=>{ S.invuln=v?9999:0; },
-  bossTired:()=>{ if(S.boss.active){S.boss.state="tired";S.boss.t=3;} },
+  bossTired:()=>{ if(S.boss.active)enterBossTired(); },
 };
 </script>
 </body>

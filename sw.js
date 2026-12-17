@@ -1,4 +1,4 @@
-const CACHE = "luma2-prototipo-v1";
+const CACHE = "luma2-prototipo-v2-chefe-balanceado";
 const ASSETS = [
   ".", "index.html", "manifest.webmanifest",
   "bg-1.webp", "finale-3.webp",

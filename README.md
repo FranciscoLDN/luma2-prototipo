@@ -15,7 +15,10 @@ separadas, para provar o loop de metroidvania:
    pulo simples não alcança.
 3. Chegar ao **mini-chefe Capitão Tubarão** no fundo direito: a **arena fecha** com cristais,
    ele ataca em padrões (avanço, pulo esmagador e jatos de água), tem **barra de vida** e só
-   fica **vulnerável quando cansa** — aí sim o soco conta.
+   fica **vulnerável quando cansa** — aí sim o soco conta. Balanceamento após teste do
+   Francisco: Luma com **8 corações** (checkpoint e entrada da arena restauram a vida),
+   chefe com **4 de vida**, cansaço de **4,5s** aceitando **2 socos por janela** (duas
+   janelas vencem), soco com alcance maior e ataques com aviso um pouco mais longo.
 4. Ao derrotar, tela de **PODER NOVO: PULO DUPLO** 🪽.
 5. Com o pulo duplo, subir pela rocha da arena e atravessar o **caminho alto** de volta,
    pegar o **Cristal da Maré** 💎 e puxar a **alavanca que abre a ponte-atalho por dentro**
