@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Luma 2 — Protótipo: Praia das Conchas · JWJ Produções</title>
+<meta name="theme-color" content="#0b3b4d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#06222e;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block}
+  .tbtn{position:fixed;z-index:10;border:2px solid rgba(255,255,255,.55);background:rgba(6,40,54,.42);color:#fff;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;font-weight:800;backdrop-filter:blur(2px);cursor:pointer;padding:0}
+  .tbtn:active,.tbtn.on{background:rgba(64,196,205,.65)}
+  #btnLeft{left:14px;bottom:22px;width:76px;height:76px;font-size:34px}
+  #btnRight{left:104px;bottom:22px;width:76px;height:76px;font-size:34px}
+  #btnJump{right:14px;bottom:22px;width:88px;height:88px;font-size:15px;background:rgba(20,120,110,.5)}
+  #btnPunch{right:116px;bottom:22px;width:76px;height:76px;font-size:14px;background:rgba(160,80,30,.45)}
+  #btnTalk{right:34px;bottom:126px;width:64px;height:64px;font-size:13px;display:none;background:rgba(90,60,160,.55)}
+  .sbtn{position:fixed;z-index:10;top:calc(10px + env(safe-area-inset-top));width:48px;height:48px;border-radius:14px;font-size:20px}
+  #btnPause{right:10px}#btnMap{right:66px}#btnFull{right:122px}
+  @media (max-height:500px){#btnLeft,#btnRight{width:64px;height:64px;bottom:12px}#btnRight{left:88px}#btnJump{width:74px;height:74px;bottom:12px}#btnPunch{width:64px;height:64px;right:98px;bottom:12px}#btnTalk{bottom:100px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<button class="tbtn" id="btnLeft" aria-label="Esquerda">◀</button>
+<button class="tbtn" id="btnRight" aria-label="Direita">▶</button>
+<button class="tbtn" id="btnPunch" aria-label="Soco">SOCO</button>
+<button class="tbtn" id="btnJump" aria-label="Pular">PULAR</button>
+<button class="tbtn" id="btnTalk" aria-label="Falar / usar">FALAR</button>
+<button class="tbtn sbtn" id="btnFull" aria-label="Tela cheia">⛶</button>
+<button class="tbtn sbtn" id="btnMap" aria-label="Mapa">🗺</button>
+<button class="tbtn sbtn" id="btnPause" aria-label="Pausa">⏸</button>
+<script>
+"use strict";
+/* ============ LUMA 2 — Protótipo jogável (região contínua estilo Ori) ============
+   Praia das Conchas / Farol · mundo 6000 x 1200 · JWJ Produções
+   Loop: explorar → caminho alto bloqueado → chefe Capitão Tubarão → PULO DUPLO
+         → caminho alto → cristal → ponte-atalho (abre por dentro) → voltar ao início */
+const WORLD_W=6000, WORLD_H=1200, SAVE_KEY="luma2proto-save-v1";
+const canvas=document.getElementById("game"), ctx=canvas.getContext("2d");
+let VW=1280, VH=760, DPR=1;
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  canvas.width=Math.round(innerWidth*DPR); canvas.height=Math.round(innerHeight*DPR);
+  const aspect=innerWidth/Math.max(1,innerHeight);
+  VH = aspect<0.8 ? 1020 : (aspect<1.2 ? 880 : 760);   // retrato vê mais altura
+  VW = VH*aspect;
+}
+addEventListener("resize",resize); resize();
+
+/* ---------- imagens ---------- */
+const IMG={}; let imgLoaded=0, imgTotal=0;
+function loadImg(name,src){ imgTotal++; const i=new Image(); i.onload=()=>imgLoaded++; i.onerror=()=>imgLoaded++; i.src=src; IMG[name]=i; }
+loadImg("bg","bg-1.webp"); loadImg("finale","finale-3.webp");
+for(let i=0;i<4;i++){ loadImg("idle"+i,"luma25-"+i+".webp"); loadImg("run"+i,"luma-run-"+i+".webp"); }
+loadImg("punch0","luma-punch-0.webp"); loadImg("punch1","luma-punch-1.webp");
+loadImg("boss","boss-shark.webp"); loadImg("crab","enemy-crab.webp"); loadImg("turtle","enemy-turtle.webp");
+loadImg("gull","enemy-seagull.webp"); loadImg("friend","friend-turtle.webp");
+function imgOK(n){ const i=IMG[n]; return i&&i.complete&&i.naturalWidth>0; }
+
+/* ---------- mundo ---------- */
+// plataformas: x,y(top),w,h, tipo: ground(sólida) | plat(um sentido) | rock
+const PLATFORMS=[
+  // chão da praia (com vãos de água)
+  {x:-80,y:980,w:1580,h:300,t:"ground"},
+  {x:1650,y:980,w:1100,h:300,t:"ground"},
+  {x:2900,y:980,w:1200,h:300,t:"ground"},
+  {x:4250,y:980,w:1830,h:300,t:"ground"},
+  // degraus baixos / rochas
+  {x:1180,y:865,w:210,h:34,t:"plat"},{x:1960,y:860,w:220,h:34,t:"plat"},
+  {x:2380,y:770,w:200,h:34,t:"plat"},{x:3050,y:855,w:220,h:34,t:"plat"},
+  {x:3480,y:765,w:200,h:34,t:"plat"},{x:3980,y:860,w:200,h:34,t:"plat"},
+  {x:4420,y:855,w:210,h:34,t:"plat"},
+  // rocha de lançamento na arena (só dela o caminho alto exige pulo duplo)
+  {x:4760,y:855,w:190,h:34,t:"plat"},{x:4890,y:745,w:210,h:38,t:"rock"},
+  // CAMINHO ALTO (inalcançável com pulo simples: entrada 200px acima da rocha)
+  {x:5010,y:545,w:360,h:34,t:"plat"},
+  {x:4680,y:440,w:270,h:34,t:"plat"},
+  {x:4330,y:360,w:270,h:34,t:"plat"},
+  {x:3980,y:440,w:270,h:34,t:"plat"},
+  {x:3630,y:360,w:270,h:34,t:"plat"},
+  {x:3280,y:440,w:270,h:34,t:"plat"},
+  {x:2930,y:360,w:270,h:34,t:"plat"},
+  {x:2520,y:355,w:320,h:36,t:"plat"},   // plataforma do cristal
+  {x:2140,y:440,w:270,h:34,t:"plat"},
+  {x:1790,y:360,w:270,h:34,t:"plat"},
+  {x:1440,y:440,w:270,h:34,t:"plat"},
+  {x:1090,y:360,w:270,h:34,t:"plat"},
+  {x:700, y:340,w:320,h:36,t:"plat"},   // torre da alavanca / ponte
+  // santuário do início (fim da ponte-atalho)
+  {x:170,y:640,w:350,h:36,t:"plat"},
+];
+const BRIDGE_SEGS=[]; // gerados quando a ponte abre: de (700,340) até (520,640)
+for(let i=0;i<6;i++){ const t=i/5; BRIDGE_SEGS.push({x:640-t*150,y:380+t*240,w:120,h:22,t:"bridge"}); }
+const WATER=[{x:1500,w:150},{x:2750,w:150},{x:4100,w:150}];
+const SPIKES=[{x:3320,w:110},{x:3860,w:110}];
+const CHECKPOINTS=[{x:240,y:980},{x:1720,y:980},{x:2970,y:980},{x:4520,y:980},{x:4460,y:360}];
+const SHELL_POS=[[520,930],[900,930],[1280,815],[1570,900],[2050,810],[2470,720],[2820,900],[3150,805],[3570,715],[4030,810],[4170,900],[4510,805],
+  [5160,495],[4460,310],[3760,310],[3060,310],[2270,390],[1570,390],[1220,310],[860,290]];
+const CRYSTAL={x:2680,y:300};           // sobre a plataforma alta do meio
+const LEVER={x:920,y:340};              // alavanca da ponte (só pelo caminho alto)
+const NPC={x:660,y:980,name:"Tita, a tartaruga"};
+const ARENA={left:4660,right:5940,trigger:4800};
+const SIGNS=[
+  {x:445,text:"Praia das Conchas →"},
+  {x:1330,text:"↑ Caminho alto… pulo simples não alcança."},
+  {x:4400,text:"Covil do Capitão Tubarão →"},
+  {x:4920,text:"Rocha alta: daqui, só com um poder novo ↑"},
+];
+
+/* ---------- estado ---------- */
+let mode="title"; // title | play | dialogue | map | pause | power | end
+let S=null;       // estado do jogo (salvável + sessão)
+function freshState(){
+  return { x:240,y:900,vx:0,vy:0,face:1,hp:5,maxHp:5,onGround:false,coyote:0,jumps:0,invuln:0,
+    punchT:0,punchCD:0,swing:0,animT:0,deadT:0,
+    doubleJump:false,bossDefeated:false,crystal:false,shortcut:false,completed:false,
+    checkpoint:0,shells:{},shellCount:0,time:0,talked:false,
+    boss:{x:5450,y:980,hp:6,maxHp:6,state:"sleep",t:0,face:-1,vx:0,vy:0,hitSwing:-1,pattern:0,active:false,dead:false},
+    enemies:[
+      {kind:"crab",x:1080,y:980,min:980,max:1330,dir:1,hp:2,alive:true,hitSwing:-1},
+      {kind:"turtle",x:2220,y:980,min:2050,max:2400,dir:-1,hp:2,alive:true,hitSwing:-1},
+      {kind:"gull",x:3200,y:760,min:3000,max:3450,dir:1,hp:1,alive:true,hitSwing:-1,baseY:760},
+      {kind:"crab",x:3720,y:980,min:3600,max:3820,dir:1,hp:2,alive:true,hitSwing:-1},
+    ],
+    spouts:[],particles:[],floaters:[],camX:0,camY:300,shake:0,objectiveT:0 };
+}
+S=freshState();
+function saveGame(){
+  try{ localStorage.setItem(SAVE_KEY,JSON.stringify({
+    doubleJump:S.doubleJump,bossDefeated:S.bossDefeated,crystal:S.crystal,shortcut:S.shortcut,
+    completed:S.completed,checkpoint:S.checkpoint,shells:S.shells,shellCount:S.shellCount,
+    x:Math.round(S.x),y:Math.round(S.y),time:Math.round(S.time),talked:S.talked })); }catch(e){}
+}
+function loadSave(){ try{ const d=JSON.parse(localStorage.getItem(SAVE_KEY)); return (d&&typeof d==="object")?d:null; }catch(e){ return null; } }
+function applySave(d){
+  S=freshState();
+  S.doubleJump=!!d.doubleJump; S.bossDefeated=!!d.bossDefeated; S.crystal=!!d.crystal;
+  S.shortcut=!!d.shortcut; S.completed=!!d.completed; S.checkpoint=d.checkpoint|0;
+  S.shells=d.shells||{}; S.shellCount=d.shellCount|0; S.time=d.time||0; S.talked=!!d.talked;
+  if(typeof d.x==="number"){ S.x=d.x; S.y=d.y; }
+  if(S.bossDefeated){ S.boss.dead=true; S.boss.state="dead"; S.boss.hp=0; }
+  snapCam();
+}
+function restartGame(){ try{localStorage.removeItem(SAVE_KEY);}catch(e){} S=freshState(); snapCam(); mode="play"; showObjective(); }
+
+/* ---------- áudio sintetizado leve ---------- */
+let AC=null,master=null,musicOn=true,musicTimer=null,noteI=0;
+function initAudio(){
+  if(AC){ if(AC.state==="suspended")AC.resume(); return; }
+  try{
+    AC=new (window.AudioContext||window.webkitAudioContext)();
+    master=AC.createGain(); master.gain.value=0.5; master.connect(AC.destination);
+    const notes=[523.25,587.33,659.25,783.99,880,783.99,659.25,587.33];
+    musicTimer=setInterval(()=>{
+      if(!musicOn||mode==="pause")return;
+      const o=AC.createOscillator(),g=AC.createGain();
+      o.type="triangle"; o.frequency.value=notes[noteI++%notes.length]/2;
+      g.gain.setValueAtTime(0.0001,AC.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.05,AC.currentTime+0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001,AC.currentTime+1.4);
+      o.connect(g); g.connect(master); o.start(); o.stop(AC.currentTime+1.5);
+    },620);
+  }catch(e){}
+}
+function sfx(kind){
+  if(!AC||!musicOn)return;
+  const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain(); o.connect(g); g.connect(master);
+  const P={jump:[380,640,.16,"sine"],djump:[560,980,.2,"sine"],punch:[220,90,.1,"square"],hit:[160,60,.18,"sawtooth"],
+    shell:[990,1320,.22,"sine"],hurt:[300,120,.25,"sawtooth"],power:[523,1046,.7,"triangle"],lever:[140,90,.3,"square"],
+    clang:[880,840,.12,"square"],roar:[90,55,.6,"sawtooth"],win:[659,1318,.9,"triangle"]}[kind]||[440,440,.1,"sine"];
+  o.type=P[3]; o.frequency.setValueAtTime(P[0],t); o.frequency.exponentialRampToValueAtTime(Math.max(30,P[1]),t+P[2]);
+  g.gain.setValueAtTime(0.12,t); g.gain.exponentialRampToValueAtTime(0.0001,t+P[2]);
+  o.start(t); o.stop(t+P[2]+0.02);
+}
+
+/* ---------- entrada ---------- */
+const keys={}, touch={}, pressed={};
+let padPrev=[];
+function press(a){ pressed[a]=true; }
+addEventListener("keydown",e=>{
+  initAudio();
+  const k=e.key.toLowerCase();
+  if([" ","arrowup","arrowdown","arrowleft","arrowright"].includes(k))e.preventDefault();
+  if(e.repeat)return; keys[k]=true;
+  if(k===" "||k==="w"||k==="arrowup"||k==="z")press("jump");
+  if(k==="j"||k==="x"||k==="k")press("punch");
+  if(k==="e"||k==="f"||k==="enter"){press("talk");press("confirm");}
+  if(k==="m")press("map");
+  if(k==="p"||k==="escape")press("pause");
+  if(k==="t")toggleFull();
+  if(k==="arrowup"||k==="w")press("up");
+  if(k==="arrowdown"||k==="s")press("down");
+  if(k==="arrowleft"||k==="a")press("leftP");
+  if(k==="arrowright"||k==="d")press("rightP");
+});
+addEventListener("keyup",e=>{ keys[e.key.toLowerCase()]=false; });
+function bindBtn(id,action){
+  const el=document.getElementById(id);
+  const on=e=>{ e.preventDefault(); initAudio(); touch[action]=true; el.classList.add("on"); if(action==="jump"||action==="punch"||action==="talk")press(action); };
+  const off=e=>{ e.preventDefault(); touch[action]=false; el.classList.remove("on"); };
+  el.addEventListener("pointerdown",on); el.addEventListener("pointerup",off);
+  el.addEventListener("pointercancel",off); el.addEventListener("pointerleave",off);
+  el.addEventListener("contextmenu",e=>e.preventDefault());
+}
+bindBtn("btnLeft","left"); bindBtn("btnRight","right"); bindBtn("btnJump","jump");
+bindBtn("btnPunch","punch"); bindBtn("btnTalk","talk");
+document.getElementById("btnPause").addEventListener("click",()=>{initAudio();press("pause");});
+document.getElementById("btnMap").addEventListener("click",()=>{initAudio();press("map");});
+document.getElementById("btnFull").addEventListener("click",()=>{initAudio();toggleFull();});
+function toggleFull(){
+  try{ if(document.fullscreenElement)document.exitFullscreen();
+       else document.documentElement.requestFullscreen(); }catch(e){}
+}
+let menuButtons=[]; // {x,y,w,h,label,action} em coords da tela (VW,VH)
+canvas.addEventListener("pointerdown",e=>{
+  initAudio();
+  const x=e.clientX/innerWidth*VW, y=e.clientY/innerHeight*VH;
+  for(const b of menuButtons){ if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){ b.action(); return; } }
+  if(mode==="dialogue")advanceDialogue();
+});
+function pollPad(){
+  const gps=navigator.getGamepads?navigator.getGamepads():[];
+  let gp=null; for(const g of gps){ if(g&&g.connected){gp=g;break;} }
+  const cur=new Array(17).fill(false); let ax=0,ay=0;
+  if(gp){ gp.buttons.forEach((b,i)=>{ if(i<17)cur[i]=b.pressed; }); ax=gp.axes[0]||0; ay=gp.axes[1]||0; }
+  const edge=i=>cur[i]&&!padPrev[i];
+  touch.padLeft = cur[14]||ax<-0.35; touch.padRight = cur[15]||ax>0.35;
+  if(edge(0)){initAudio();press("jump");press("confirm");} // A / cruz
+  if(edge(2))press("punch");                        // X / quadrado
+  if(edge(3))press("talk");                         // Y / triângulo
+  if(edge(1))press("pause");                        // B / círculo (voltar)
+  if(edge(9))press("pause");                        // Start
+  if(edge(8))press("map");                          // Select / Share
+  if(edge(12)||(ay<-0.6&&!(padPrev.ayUp)))press("up");
+  if(edge(13)||(ay>0.6&&!(padPrev.ayDn)))press("down");
+  if(edge(14))press("leftP"); if(edge(15))press("rightP");
+  padPrev=cur; padPrev.ayUp=ay<-0.6; padPrev.ayDn=ay>0.6;
+}
+function moveAxis(){
+  let a=0;
+  if(keys["arrowleft"]||keys["a"]||touch.left||touch.padLeft)a-=1;
+  if(keys["arrowright"]||keys["d"]||touch.right||touch.padRight)a+=1;
+  return a;
+}
+function jumpHeld(){ return keys[" "]||keys["w"]||keys["arrowup"]||keys["z"]||touch.jump||(padPrev&&padPrev[0]); }
+
+/* ---------- util ---------- */
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const overlap=(ax,ay,aw,ah,bx,by,bw,bh)=>ax<bx+bw&&ax+aw>bx&&ay<by+bh&&ay+ah>by;
+function floater(x,y,text,color){ S.floaters.push({x,y,text,color:color||"#fff",t:0}); }
+function burst(x,y,n,color,spd){ for(let i=0;i<n;i++){ const a=Math.random()*Math.PI*2,s=(spd||160)*(0.3+Math.random());
+  S.particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-60,t:0,life:.5+Math.random()*.5,color,r:2+Math.random()*3}); } }
+function objective(){
+  if(S.completed)return "Concluído! Explore à vontade 🐚";
+  if(S.crystal&&S.shortcut)return "Volte ao início pela ponte-atalho!";
+  if(S.crystal)return "Abra a ponte na alavanca da torre alta ←";
+  if(S.doubleJump)return "Pulo duplo! Caminho alto ← até o cristal 💎";
+  if(S.bossDefeated)return "Pegue o poder do Capitão…";
+  return "Derrote o Capitão Tubarão no farol →";
+}
+function showObjective(){ S.objectiveT=4.5; }
+
+/* ---------- diálogo NPC ---------- */
+let dlgLines=[],dlgI=0;
+function startDialogue(){
+  if(S.crystal)dlgLines=["Tita: Você pegou o Cristal da Maré! 💎","Tita: Abre a ponte na torre alta e volta pra cá, Luma!"];
+  else if(S.doubleJump)dlgLines=["Tita: Pulo duplo?! Agora o caminho alto é seu!","Tita: Sobe pela rocha da arena e vem pelo alto até o cristal."];
+  else if(!S.talked)dlgLines=["Tita: Luma! O Capitão Tubarão tomou o farol, lá no fundo da praia →",
+    "Tita: O cristal fica no caminho alto, mas pulo simples não alcança…",
+    "Tita: Derrota o Capitão: ele só cansa depois de atacar. Aí sim, soco nele!",
+    "Tita: Mapa na tecla M. Boa sorte! 🐢"];
+  else dlgLines=["Tita: Lembra: espera o Capitão cansar, depois soco!","Tita: E junta conchas pelo caminho 🐚"];
+  dlgI=0; mode="dialogue";
+}
+function advanceDialogue(){ dlgI++; sfx("shell"); if(dlgI>=dlgLines.length){ mode="play"; S.talked=true; saveGame(); showObjective(); } }
+
+/* ---------- dano / respawn ---------- */
+function hurtPlayer(dmg,kx,respawn){
+  if(S.invuln>0&&!respawn)return;
+  S.hp-=dmg; S.invuln=1.2; sfx("hurt"); S.shake=Math.max(S.shake,8);
+  burst(S.x,S.y-40,10,"#ff8a7a",180);
+  if(S.hp<=0||respawn){
+    const cp=CHECKPOINTS[S.checkpoint]||CHECKPOINTS[0];
+    S.x=cp.x; S.y=cp.y-10; S.vx=0; S.vy=0; if(S.hp<=0)S.hp=S.maxHp;
+    if(S.boss.active&&!S.bossDefeated){ S.boss.active=false; S.boss.state="sleep"; S.boss.hp=S.boss.maxHp; S.boss.x=5450; S.boss.y=980; S.spouts=[]; }
+    floater(S.x,S.y-110,"Checkpoint!","#bff3ff"); snapCam(); saveGame();
+  } else { S.vx=kx||0; S.vy=-320; }
+}
+function snapCam(){ S.camX=clamp(S.x-VW/2,0,Math.max(0,WORLD_W-VW)); S.camY=clamp(S.y-VH*0.70,0,Math.max(0,WORLD_H-VH)); }
+
+/* ---------- chefe ---------- */
+function updateBoss(dt){
+  const b=S.boss; if(b.dead)return;
+  b.t-=dt;
+  if(!b.active){
+    if(S.x>ARENA.trigger&&!S.bossDefeated){
+      b.active=true; b.state="roar"; b.t=1.2; sfx("roar"); S.shake=14;
+      floater(b.x,b.y-260,"Capitão Tubarão!","#ffd9a0"); showObjective();
+    } else return;
+  }
+  const dx=S.x-b.x; if(b.state!=="charge"&&b.state!=="slamAir")b.face=dx>=0?1:-1;
+  switch(b.state){
+    case "roar": if(b.t<=0){ b.state="stalk"; b.t=1.1; } break;
+    case "stalk":
+      b.x+=clamp(dx,-1,1)*95*dt;
+      if(b.t<=0){ const p=b.pattern++%3;
+        if(p===0){ b.state="chargeTele"; b.t=0.7; }
+        else if(p===1){ b.state="slamTele"; b.t=0.6; }
+        else { b.state="spoutTele"; b.t=0.8;
+          S.spouts=[-160,0,160].map(o=>({x:clamp(S.x+o,ARENA.left+80,ARENA.right-80),t:0.8,phase:"tele"})); }
+      } break;
+    case "chargeTele": b.x+= (Math.random()-0.5)*4; if(b.t<=0){ b.state="charge"; b.t=0.85; b.vx=b.face*560; sfx("roar"); } break;
+    case "charge":
+      b.x+=b.vx*dt;
+      if(b.x<ARENA.left+90){b.x=ARENA.left+90;b.t=0;} if(b.x>ARENA.right-90){b.x=ARENA.right-90;b.t=0;}
+      if(Math.random()<0.5)burst(b.x-b.face*60,b.y-6,2,"#e8d9b0",120);
+      if(b.t<=0){ b.state="tired"; b.t=3.0; floater(b.x,b.y-250,"Cansado! Soco agora!","#ffe27a"); }
+      break;
+    case "slamTele": if(b.t<=0){ b.state="slamAir"; b.vy=-950; b.vx=clamp(dx,-420,420)*1.15; sfx("jump"); } break;
+    case "slamAir":
+      b.vy+=1900*dt; b.x+=b.vx*dt; b.y+=b.vy*dt;
+      if(b.y>=980){ b.y=980; b.state="tired"; b.t=3.0; S.shake=16; sfx("hit");
+        burst(b.x,b.y,26,"#e8d9b0",300); floater(b.x,b.y-250,"Cansado! Soco agora!","#ffe27a");
+        if(S.onGround&&Math.abs(S.x-b.x)<260)hurtPlayer(1,(S.x<b.x?-1:1)*380,false);
+      } break;
+    case "spoutTele": if(b.t<=0){ b.state="spoutWait"; b.t=1.5; sfx("roar"); } break;
+    case "spoutWait": if(b.t<=0){ b.state="tired"; b.t=3.0; floater(b.x,b.y-250,"Cansado! Soco agora!","#ffe27a"); } break;
+    case "tired": if(b.t<=0){ b.state="stalk"; b.t=0.9; } break;
+    case "hurt": if(b.t<=0){ b.state="stalk"; b.t=0.8; } break;
+  }
+  // jatos de água
+  for(const sp of S.spouts){ sp.t-=dt;
+    if(sp.phase==="tele"&&sp.t<=0){ sp.phase="up"; sp.t=0.75; burst(sp.x,980,18,"#7fe3ff",320); }
+    else if(sp.phase==="up"){ if(Math.abs(S.x-sp.x)<42&&S.y>760)hurtPlayer(1,(S.x<sp.x?-1:1)*300,false); }
+  }
+  S.spouts=S.spouts.filter(sp=>!(sp.phase==="up"&&sp.t<=0));
+  // contato com o corpo
+  if(b.state!=="tired"&&overlap(S.x-20,S.y-72,40,72,b.x-62,b.y-185,124,185))
+    hurtPlayer(1,(S.x<b.x?-1:1)*420,false);
+}
+function hitBoss(){
+  const b=S.boss;
+  if(b.state==="tired"){
+    b.hp--; b.state="hurt"; b.t=0.55; sfx("hit"); S.shake=10;
+    burst(b.x,b.y-120,18,"#ffe27a",260); floater(b.x,b.y-250,"Acertou! "+b.hp+" restantes","#ffe27a");
+    if(b.hp<=0)defeatBoss();
+  } else { sfx("clang"); floater(b.x,b.y-250,"Blindado! Espera ele cansar…","#cfe9ff"); burst(b.x-b.face*70,b.y-120,6,"#cfe9ff",160); }
+}
+function defeatBoss(){
+  const b=S.boss; b.dead=true; b.active=false; b.state="dead"; S.bossDefeated=true; S.spouts=[];
+  burst(b.x,b.y-110,60,"#7fe3ff",380); burst(b.x,b.y-110,40,"#ffe27a",300); sfx("power"); S.shake=12;
+  S.doubleJump=true; saveGame();
+  setTimeout(()=>{ if(mode==="play")mode="power"; },900);
+}
+
+/* ---------- atualização ---------- */
+let jumpBuffer=0, menuSel=0;
+function solids(){ return S.shortcut?PLATFORMS.concat(BRIDGE_SEGS):PLATFORMS; }
+function update(dt){
+  pollPad();
+  if(mode==="title"){ if(pressed.confirm)startFromTitle(menuSel); if(pressed.up||pressed.down)menuSel=menuSel?0:1; clearPressed(); return; }
+  if(mode==="power"){ if(pressed.jump||pressed.talk||pressed.punch){ mode="play"; showObjective(); } clearPressed(); return; }
+  if(mode==="end"){ if(pressed.up||pressed.down)menuSel=menuSel?0:1;
+    if(pressed.confirm){ if(menuSel===0)restartGame(); else { mode="play"; } } clearPressed(); return; }
+  if(mode==="pause"){
+    const items=pauseItems();
+    if(pressed.up)menuSel=(menuSel+items.length-1)%items.length;
+    if(pressed.down)menuSel=(menuSel+1)%items.length;
+    if(pressed.confirm)items[menuSel].action();
+    else if(pressed.pause||pressed.map)mode="play";
+    clearPressed(); return;
+  }
+  if(mode==="map"){ if(pressed.map||pressed.pause||pressed.confirm)mode="play"; clearPressed(); return; }
+  if(mode==="dialogue"){ if(pressed.talk||pressed.jump||pressed.punch)advanceDialogue(); clearPressed(); return; }
+
+  // play
+  if(pressed.pause){ mode="pause"; menuSel=0; clearPressed(); return; }
+  if(pressed.map){ mode="map"; clearPressed(); return; }
+  S.time+=dt; if(S.objectiveT>0)S.objectiveT-=dt;
+  if(S.invuln>0)S.invuln-=dt; if(S.punchCD>0)S.punchCD-=dt; if(S.punchT>0)S.punchT-=dt;
+  if(S.shake>0)S.shake=Math.max(0,S.shake-dt*30);
+
+  const ax=moveAxis(), SPEED=345;
+  const accel=S.onGround?2600:1800;
+  if(ax!==0){ S.vx=clamp(S.vx+ax*accel*dt,-SPEED,SPEED); S.face=ax; }
+  else { const f=(S.onGround?2400:250)*dt; S.vx=Math.abs(S.vx)<=f?0:S.vx-Math.sign(S.vx)*f; }
+
+  if(pressed.jump)jumpBuffer=0.13; else if(jumpBuffer>0)jumpBuffer-=dt;
+  if(S.onGround){ S.coyote=0.11; S.jumps=0; } else if(S.coyote>0)S.coyote-=dt;
+  if(jumpBuffer>0){
+    if(S.onGround||S.coyote>0){ S.vy=-790; S.onGround=false; S.coyote=0; S.jumps=1; jumpBuffer=0; sfx("jump"); burst(S.x,S.y,6,"#ffffff",90); }
+    else if(S.doubleJump&&S.jumps<2){ S.vy=-740; S.jumps=2; jumpBuffer=0; sfx("djump");
+      for(let i=0;i<14;i++){ const a=i/14*Math.PI*2; S.particles.push({x:S.x+Math.cos(a)*30,y:S.y-6+Math.sin(a)*10,vx:Math.cos(a)*70,vy:40,t:0,life:.45,color:"#7fe3ff",r:3}); } }
+  }
+  if(!jumpHeld()&&S.vy<-330)S.vy=-330; // pulo variável
+  S.vy=Math.min(1150,S.vy+1850*dt);
+
+  // soco
+  if(pressed.punch&&S.punchCD<=0){ S.punchT=0.2; S.punchCD=0.36; S.swing++; sfx("punch"); }
+  if(S.punchT>0.08){
+    const hx=S.x+S.face*52, hy=S.y-52;
+    for(const e of S.enemies){ if(e.alive&&e.hitSwing!==S.swing&&Math.abs(e.x-hx)<62&&Math.abs((e.y-36)-hy)<72){
+      e.hitSwing=S.swing; e.hp--; sfx("hit"); burst(e.x,e.y-40,12,"#ffd9a0",220);
+      if(e.hp<=0){ e.alive=false; burst(e.x,e.y-40,22,"#7fe3ff",260); floater(e.x,e.y-110,"+1 🐚","#ffe9b0"); S.shellCount++; saveGame(); }
+      else floater(e.x,e.y-110,"Ai!","#fff");
+    } }
+    const b=S.boss;
+    if(!b.dead&&b.active&&b.hitSwing!==S.swing&&Math.abs(b.x-hx)<105&&Math.abs((b.y-100)-hy)<130){ b.hitSwing=S.swing; hitBoss(); }
+  }
+
+  // física + colisão
+  const prevY=S.y;
+  S.x+=S.vx*dt; S.y+=S.vy*dt;
+  S.x=clamp(S.x,36,WORLD_W-36);
+  if(S.boss.active){ // arena fechada
+    if(S.x<ARENA.left+30)S.x=ARENA.left+30;
+    if(S.x>ARENA.right-30)S.x=ARENA.right-30;
+  }
+  const wasGround=S.onGround; S.onGround=false;
+  for(const p of solids()){
+    if(S.x+20>p.x&&S.x-20<p.x+p.w){
+      if(S.vy>=0&&prevY<=p.y+14&&S.y>=p.y){ S.y=p.y; S.vy=0; S.onGround=true; }
+      else if(p.t==="ground"&&S.vy<0&&prevY-72>=p.y+p.h-14&&S.y-72<p.y+p.h){ S.y=p.y+p.h+72; S.vy=0; }
+    }
+  }
+  if(S.onGround&&!wasGround&&S.vy===0)burst(S.x,S.y,4,"#ffffff",70);
+  S.animT+=dt*(Math.abs(S.vx)>20&&S.onGround?1.6:0.55);
+
+  // água / espinhos → respawn no checkpoint
+  if(S.y>1035){ floater(S.x,980,"Splash!","#bff3ff"); hurtPlayer(1,0,true); }
+  for(const sp of SPIKES){ if(S.y>955&&S.x>sp.x&&S.x<sp.x+sp.w&&S.invuln<=0){ floater(S.x,S.y-110,"Espinhos!","#ffb0a0"); hurtPlayer(1,0,true); } }
+
+  // checkpoints
+  CHECKPOINTS.forEach((cp,i)=>{ if(Math.abs(S.x-cp.x)<55&&Math.abs(S.y-cp.y)<90&&S.checkpoint!==i){
+    S.checkpoint=i; floater(cp.x,cp.y-150,"Checkpoint ✓","#bff3ff"); sfx("shell"); saveGame(); } });
+
+  // conchas
+  SHELL_POS.forEach((p,i)=>{ if(!S.shells[i]&&Math.abs(S.x-p[0])<46&&Math.abs((S.y-40)-p[1])<64){
+    S.shells[i]=1; S.shellCount++; sfx("shell"); burst(p[0],p[1],10,"#ffe9b0",160);
+    floater(p[0],p[1]-34,"🐚 "+S.shellCount,"#ffe9b0"); saveGame(); } });
+
+  // cristal
+  if(!S.crystal&&Math.abs(S.x-CRYSTAL.x)<58&&Math.abs((S.y-40)-CRYSTAL.y)<86){
+    S.crystal=true; sfx("power"); burst(CRYSTAL.x,CRYSTAL.y,46,"#7fe3ff",340);
+    floater(CRYSTAL.x,CRYSTAL.y-90,"CRISTAL DA MARÉ! 💎","#bff3ff"); showObjective(); saveGame();
+  }
+  // alavanca da ponte (só alcançável pelo caminho alto = abre por dentro)
+  const nearLever=Math.abs(S.x-LEVER.x)<70&&Math.abs(S.y-LEVER.y)<80;
+  const nearNPC=Math.abs(S.x-NPC.x)<95&&S.y>900;
+  document.getElementById("btnTalk").style.display=(nearLever&&!S.shortcut)||nearNPC?"flex":"none";
+  document.getElementById("btnTalk").textContent=nearLever&&!S.shortcut?"USAR":"FALAR";
+  if(pressed.talk){
+    if(nearLever&&!S.shortcut){ S.shortcut=true; sfx("lever"); S.shake=8;
+      floater(LEVER.x,LEVER.y-130,"A ponte-atalho abriu! 🌉","#ffe27a"); showObjective(); saveGame(); }
+    else if(nearNPC)startDialogue();
+  }
+  // conclusão: voltar ao início com o cristal
+  if(S.crystal&&!S.completed&&S.x<720&&S.y>900){
+    S.completed=true; sfx("win"); burst(S.x,S.y-90,70,"#ffe27a",360); saveGame();
+    menuSel=0; setTimeout(()=>{ if(mode==="play")mode="end"; },700);
+  }
+
+  // inimigos
+  for(const e of S.enemies){ if(!e.alive)continue;
+    e.x+=e.dir*(e.kind==="gull"?105:62)*dt;
+    if(e.x<e.min){e.x=e.min;e.dir=1;} if(e.x>e.max){e.x=e.max;e.dir=-1;}
+    if(e.kind==="gull")e.y=e.baseY+Math.sin(S.time*2.4+e.min)*26;
+    const ey=e.kind==="gull"?e.y:e.y-34;
+    if(overlap(S.x-20,S.y-72,40,72,e.x-34,ey-30,68,60)){
+      if(S.vy>180&&prevY-72<ey-6){ // pisão
+        e.hp--; S.vy=-560; sfx("hit"); burst(e.x,ey,12,"#ffd9a0",220);
+        if(e.hp<=0){ e.alive=false; S.shellCount++; floater(e.x,ey-60,"+1 🐚","#ffe9b0"); saveGame(); }
+      } else hurtPlayer(1,(S.x<e.x?-1:1)*380,false);
+    }
+  }
+  updateBoss(dt);
+
+  // partículas / textos
+  for(const p of S.particles){ p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vy+=420*dt; }
+  S.particles=S.particles.filter(p=>p.t<p.life);
+  for(const f of S.floaters){ f.t+=dt; f.y-=42*dt; }
+  S.floaters=S.floaters.filter(f=>f.t<1.7);
+
+  // câmera
+  const tx=clamp(S.x-VW/2+S.face*70,0,Math.max(0,WORLD_W-VW));
+  const ty=clamp(S.y-VH*0.70,0,Math.max(0,WORLD_H-VH));
+  S.camX+=(tx-S.camX)*Math.min(1,dt*5.5); S.camY+=(ty-S.camY)*Math.min(1,dt*5);
+  clearPressed();
+}
+function clearPressed(){ for(const k in pressed)pressed[k]=false; }
+function startFromTitle(sel){
+  const d=loadSave();
+  if(sel===0&&d)applySave(d); else { try{localStorage.removeItem(SAVE_KEY);}catch(e){} S=freshState(); snapCam(); }
+  mode="play"; showObjective(); sfx("shell");
+}
+function pauseItems(){ return [
+  {label:"▶ Continuar",action:()=>{mode="play";}},
+  {label:"🗺 Mapa",action:()=>{mode="map";}},
+  {label:musicOn?"🔊 Som: ligado":"🔇 Som: desligado",action:()=>{musicOn=!musicOn;}},
+  {label:"⛶ Tela cheia",action:()=>toggleFull()},
+  {label:"↺ Recomeçar do zero",action:()=>restartGame()},
+]; }
+
+/* ---------- desenho ---------- */
+function rr(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function text(str,x,y,size,color,align,weight){
+  ctx.font=(weight||800)+" "+size+"px system-ui,sans-serif"; ctx.textAlign=align||"center";
+  ctx.lineWidth=Math.max(3,size/7); ctx.strokeStyle="rgba(4,32,44,.75)"; ctx.strokeText(str,x,y);
+  ctx.fillStyle=color||"#fff"; ctx.fillText(str,x,y);
+}
+function drawSprite(name,cx,feetY,h,flip,alpha){
+  if(!imgOK(name))return false;
+  const i=IMG[name],w=h*i.naturalWidth/i.naturalHeight;
+  ctx.save(); if(alpha!==undefined)ctx.globalAlpha=alpha;
+  ctx.translate(cx,feetY); if(flip)ctx.scale(-1,1);
+  ctx.drawImage(i,-w/2,-h,w,h); ctx.restore(); return true;
+}
+function drawBackground(t){
+  const g=ctx.createLinearGradient(0,0,0,VH);
+  g.addColorStop(0,"#7ec8ee"); g.addColorStop(.55,"#bfe9f2"); g.addColorStop(1,"#2e8fae");
+  ctx.fillStyle=g; ctx.fillRect(0,0,VW,VH);
+  if(imgOK("bg")){
+    const i=IMG.bg, th=VH*1.12, tw=th*i.naturalWidth/i.naturalHeight;
+    const off=-((S.camX*0.22)%(tw*2)), oy=-S.camY*0.16-30;
+    for(let k=-1;k<3;k++){
+      ctx.save(); ctx.translate(off+k*tw*2,oy);
+      ctx.drawImage(i,0,0,tw,th);
+      ctx.translate(tw*2,0); ctx.scale(-1,1); ctx.drawImage(i,0,0,tw,th);
+      ctx.restore();
+    }
+  }
+  // farol ao fundo (direita do mundo)
+  const lx=5600-S.camX*0.55, ly=560-S.camY*0.4;
+  if(lx>-200&&lx<VW+200){
+    ctx.save(); ctx.globalAlpha=.85;
+    ctx.fillStyle="#f4ead2"; ctx.beginPath(); ctx.moveTo(lx-34,ly); ctx.lineTo(lx-22,ly-230); ctx.lineTo(lx+22,ly-230); ctx.lineTo(lx+34,ly); ctx.closePath(); ctx.fill();
+    ctx.fillStyle="#d95f4b"; ctx.fillRect(lx-29,ly-80,58,26); ctx.fillRect(lx-25,ly-160,50,24);
+    ctx.fillStyle="#0b3b4d"; ctx.fillRect(lx-26,ly-262,52,34);
+    const beam=ctx.createRadialGradient(lx,ly-245,4,lx,ly-245,190);
+    beam.addColorStop(0,"rgba(160,240,255,.8)"); beam.addColorStop(1,"rgba(160,240,255,0)");
+    ctx.fillStyle=beam; ctx.beginPath(); ctx.arc(lx,ly-245,190,0,7); ctx.fill();
+    ctx.fillStyle="#aef4ff"; ctx.beginPath(); ctx.arc(lx,ly-245,13+Math.sin(t*3)*2,0,7); ctx.fill();
+    ctx.restore();
+  }
+  // partículas de luz flutuando (clima Ori)
+  ctx.save();
+  for(let i=0;i<36;i++){
+    const px=((i*337 - S.camX*0.5 + Math.sin(t*0.7+i)*22)%(VW+60)+VW+60)%(VW+60)-30;
+    const py=((i*197 - S.camY*0.4 + Math.cos(t*0.5+i*1.7)*16)%(VH+40)+VH+40)%(VH+40)-20;
+    ctx.globalAlpha=0.25+0.35*Math.abs(Math.sin(t*1.3+i));
+    ctx.fillStyle="#d8fbff"; ctx.beginPath(); ctx.arc(px,py,2.2,0,7); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawPlatform(p,t){
+  const x=p.x-S.camX,y=p.y-S.camY;
+  if(x+p.w<-40||x>VW+40||y>VH+80)return;
+  const depth=p.t==="ground"?VH-y+60:p.h+46;
+  // corpo com volume (rocha)
+  const g=ctx.createLinearGradient(0,y,0,y+depth);
+  if(p.t==="ground"){ g.addColorStop(0,"#8a6a4a"); g.addColorStop(.25,"#6e5138"); g.addColorStop(1,"#3d2c20"); }
+  else { g.addColorStop(0,"#7d6248"); g.addColorStop(1,"#43301f"); }
+  ctx.fillStyle=g;
+  ctx.beginPath();
+  ctx.moveTo(x+6,y); ctx.lineTo(x+p.w-6,y); ctx.lineTo(x+p.w-26,y+depth);
+  ctx.lineTo(x+p.w/2,y+depth+16); ctx.lineTo(x+26,y+depth); ctx.closePath(); ctx.fill();
+  ctx.fillStyle="rgba(0,0,0,.18)"; // sombra lateral = volume
+  ctx.beginPath(); ctx.moveTo(x+p.w-6,y); ctx.lineTo(x+p.w-26,y+depth); ctx.lineTo(x+p.w/2,y+depth+16); ctx.lineTo(x+p.w/2,y); ctx.closePath(); ctx.fill();
+  // topo: areia + grama
+  const tg=ctx.createLinearGradient(0,y-8,0,y+16);
+  tg.addColorStop(0,"#ffe9b8"); tg.addColorStop(.6,"#f2cf8e"); tg.addColorStop(1,"#c99a5b");
+  ctx.fillStyle=tg; rr(x-3,y-9,p.w+6,22,10); ctx.fill();
+  ctx.fillStyle="#5fae62"; rr(x-3,y-13,p.w+6,13,7); ctx.fill();
+  ctx.fillStyle="#79c97c";
+  for(let i=0;i<p.w;i+=46){ const gx=x+14+((i*37+p.x)%Math.max(30,p.w-28)); ctx.fillRect(gx,y-19,4,8); ctx.fillRect(gx+7,y-16,3,6); }
+  // cristais pendurados nas plataformas flutuantes
+  if(p.t!=="ground"){
+    for(let i=0;i<3;i++){ const cx=x+p.w*(0.22+i*0.28), cy=y+depth+8+Math.sin(t*2+i+p.x)*2;
+      ctx.fillStyle="rgba(110,230,245,.9)"; ctx.beginPath();
+      ctx.moveTo(cx-8,cy-16); ctx.lineTo(cx+8,cy-16); ctx.lineTo(cx,cy+16); ctx.closePath(); ctx.fill(); }
+  }
+}
+function drawBridge(t){
+  const x1=700-S.camX,y1=340-S.camY,x2=520-S.camX,y2=640-S.camY;
+  ctx.save();
+  ctx.strokeStyle="#6e4a2a"; ctx.lineWidth=7;
+  ctx.beginPath(); ctx.moveTo(x1,y1-46); ctx.quadraticCurveTo((x1+x2)/2,(y1+y2)/2-30,x2,y2-46); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x1,y1+4); ctx.quadraticCurveTo((x1+x2)/2,(y1+y2)/2+16,x2,y2+4); ctx.stroke();
+  for(let i=0;i<=10;i++){ const u=i/10;
+    const px=x1+(x2-x1)*u, py=y1+(y2-y1)*u+Math.sin(u*Math.PI)*14;
+    ctx.save(); ctx.translate(px,py); ctx.rotate(Math.atan2(y2-y1,x2-x1));
+    ctx.fillStyle=i%2?"#a9743f":"#bd8549"; rr(-26,-7,52,14,4); ctx.fill(); ctx.restore();
+    ctx.strokeStyle="rgba(90,60,30,.8)"; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(px,py-6); ctx.lineTo(px,py-40+Math.sin(u*Math.PI)*-8); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawWorld(t){
+  drawBackground(t);
+  ctx.save();
+  if(S.shake>0)ctx.translate((Math.random()-0.5)*S.shake,(Math.random()-0.5)*S.shake);
+  // água dos vãos
+  for(const w of WATER){
+    const x=w.x-S.camX,y=1010-S.camY;
+    const g=ctx.createLinearGradient(0,y,0,y+190); g.addColorStop(0,"#3fc6dd"); g.addColorStop(1,"#0d6e8c");
+    ctx.fillStyle=g; ctx.fillRect(x-6,y,w.w+12,200);
+    ctx.strokeStyle="rgba(255,255,255,.75)"; ctx.lineWidth=3; ctx.beginPath();
+    for(let i=0;i<=w.w;i+=10){ const yy=y+Math.sin(t*4+i*0.09)*4; i===0?ctx.moveTo(x+i,yy):ctx.lineTo(x+i,yy); }
+    ctx.stroke();
+  }
+  for(const p of PLATFORMS)drawPlatform(p,t);
+  if(S.shortcut)drawBridge(t);
+  // portão da ponte (fechado até abrir por dentro)
+  if(!S.shortcut){
+    const gx=688-S.camX,gy=340-S.camY;
+    ctx.fillStyle="#5a4632"; ctx.fillRect(gx-8,gy-118,16,118); ctx.fillRect(gx-40,gy-118,10,118);
+    ctx.strokeStyle="#8a6a4a"; ctx.lineWidth=8;
+    for(let i=0;i<4;i++){ ctx.beginPath(); ctx.moveTo(gx-40,gy-104+i*28); ctx.lineTo(gx,gy-104+i*28); ctx.stroke(); }
+    text("🔒",gx-20,gy-130,26,"#fff");
+  }
+  // espinhos
+  for(const sp of SPIKES){ const x=sp.x-S.camX,y=980-S.camY;
+    ctx.fillStyle="#cfd8dc";
+    for(let i=0;i<sp.w;i+=18){ ctx.beginPath(); ctx.moveTo(x+i,y); ctx.lineTo(x+i+9,y-34); ctx.lineTo(x+i+18,y); ctx.closePath(); ctx.fill(); }
+    ctx.fillStyle="rgba(0,0,0,.25)"; ctx.fillRect(x,y-4,sp.w,5);
+  }
+  // placas
+  for(const s of SIGNS){ const x=s.x-S.camX; if(x<-260||x>VW+260)continue;
+    const gy=(s.x>4800?745:980)-S.camY;
+    ctx.fillStyle="#6e4a2a"; ctx.fillRect(x-4,gy-64,8,64);
+    ctx.fillStyle="#a9743f"; rr(x-118,gy-118,236,58,10); ctx.fill();
+    ctx.strokeStyle="#6e4a2a"; ctx.lineWidth=3; rr(x-118,gy-118,236,58,10); ctx.stroke();
+    wrapText(s.text,x,gy-96,210,17,"#fff8e6");
+  }
+  // checkpoints (cristal-bandeira)
+  CHECKPOINTS.forEach((cp,i)=>{ const x=cp.x-S.camX,y=cp.y-S.camY; if(x<-80||x>VW+80)return;
+    ctx.strokeStyle="#6e4a2a"; ctx.lineWidth=5; ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y-86); ctx.stroke();
+    const on=S.checkpoint===i;
+    ctx.fillStyle=on?"#37e0c8":"rgba(160,200,210,.55)";
+    ctx.beginPath(); ctx.moveTo(x,y-86); ctx.lineTo(x+40,y-72+Math.sin(t*4+i)*3); ctx.lineTo(x,y-56); ctx.closePath(); ctx.fill();
+    if(on){ const g=ctx.createRadialGradient(x,y-72,2,x,y-72,56);
+      g.addColorStop(0,"rgba(90,240,220,.55)"); g.addColorStop(1,"rgba(90,240,220,0)");
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y-72,56,0,7); ctx.fill(); }
+  });
+  // conchas
+  SHELL_POS.forEach((p,i)=>{ if(S.shells[i])return; const x=p[0]-S.camX,y=p[1]-S.camY+Math.sin(t*3+i)*5;
+    if(x<-40||x>VW+40)return;
+    ctx.save(); ctx.translate(x,y); ctx.rotate(Math.sin(t*2+i)*0.25);
+    ctx.fillStyle="#ffd9c2"; ctx.beginPath(); ctx.arc(0,0,15,Math.PI,0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle="#e8937c"; ctx.lineWidth=2.5;
+    for(let a=-2;a<=2;a++){ ctx.beginPath(); ctx.moveTo(0,2); ctx.lineTo(Math.sin(a*0.5)*14,-Math.cos(a*0.5)*14); ctx.stroke(); }
+    ctx.fillStyle="#ffb59d"; ctx.beginPath(); ctx.arc(0,2,6,0,7); ctx.fill(); ctx.restore();
+  });
+  // cristal
+  if(!S.crystal){
+    const x=CRYSTAL.x-S.camX,y=CRYSTAL.y-S.camY+Math.sin(t*2.2)*8;
+    const g=ctx.createRadialGradient(x,y,4,x,y,110);
+    g.addColorStop(0,"rgba(140,245,255,.85)"); g.addColorStop(1,"rgba(140,245,255,0)");
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,110,0,7); ctx.fill();
+    ctx.fillStyle="#aef4ff"; ctx.beginPath();
+    ctx.moveTo(x,y-52); ctx.lineTo(x+30,y-8); ctx.lineTo(x+16,y+46); ctx.lineTo(x-16,y+46); ctx.lineTo(x-30,y-8); ctx.closePath(); ctx.fill();
+    ctx.fillStyle="#37b6dd"; ctx.beginPath();
+    ctx.moveTo(x,y-52); ctx.lineTo(x+30,y-8); ctx.lineTo(x,y+10); ctx.closePath(); ctx.fill();
+    text("💎",x,y-72,26,"#fff");
+  }
+  // alavanca
+  { const x=LEVER.x-S.camX,y=LEVER.y-S.camY;
+    ctx.fillStyle="#5a4632"; rr(x-26,y-16,52,18,5); ctx.fill();
+    ctx.strokeStyle="#8a6a4a"; ctx.lineWidth=8; ctx.beginPath(); ctx.moveTo(x,y-12);
+    ctx.lineTo(x+(S.shortcut?34:-34),y-64); ctx.stroke();
+    ctx.fillStyle=S.shortcut?"#37e0c8":"#ffcf5c"; ctx.beginPath();
+    ctx.arc(x+(S.shortcut?34:-34),y-68,13,0,7); ctx.fill();
+    if(!S.shortcut)text("alavanca da ponte",x,y-96,17,"#ffe9b0");
+  }
+  // NPC amiga
+  { const x=NPC.x-S.camX,y=NPC.y-S.camY;
+    ctx.fillStyle="rgba(0,0,0,.22)"; ctx.beginPath(); ctx.ellipse(x,y+4,52,11,0,0,7); ctx.fill();
+    if(!drawSprite("friend",x,y+Math.sin(t*2)*2,104,false))text("🐢",x,y-40,64,"#fff");
+    if(Math.abs(S.x-NPC.x)<170)text("💬 E / FALAR",x,y-128+Math.sin(t*3)*4,19,"#fff");
+    text("Tita",x,y+26,16,"#eafff2");
+  }
+  // inimigos
+  for(const e of S.enemies){ if(!e.alive)continue; const x=e.x-S.camX;
+    const feet=e.kind==="gull"?e.y+30:e.y-S.camY+ (e.kind==="gull"?0:0);
+    const fy=e.kind==="gull"?e.y-S.camY+30:e.y-S.camY;
+    if(x<-120||x>VW+120)continue;
+    if(e.kind!=="gull"){ ctx.fillStyle="rgba(0,0,0,.2)"; ctx.beginPath(); ctx.ellipse(x,fy+3,38,8,0,0,7); ctx.fill(); }
+    const h=e.kind==="gull"?72:82;
+    if(!drawSprite(e.kind,x,fy,h,e.dir<0))text(e.kind==="crab"?"🦀":e.kind==="gull"?"🕊":"🐢",x,fy-30,52,"#fff");
+    if(e.hp<2){ ctx.fillStyle="rgba(0,0,0,.45)"; rr(x-26,fy-h-16,52,8,4); ctx.fill();
+      ctx.fillStyle="#ff8a7a"; rr(x-24,fy-h-14,48*(e.hp/2),4,2); ctx.fill(); }
+  }
+  // jatos do chefe
+  for(const sp of S.spouts){ const x=sp.x-S.camX,y=980-S.camY;
+    if(sp.phase==="tele"){ ctx.fillStyle="rgba(255,90,80,"+(0.35+0.3*Math.sin(t*16))+")";
+      ctx.beginPath(); ctx.ellipse(x,y-4,46,12,0,0,7); ctx.fill(); text("!",x,y-44,30,"#ff6b5e"); }
+    else { const g=ctx.createLinearGradient(0,y-230,0,y);
+      g.addColorStop(0,"rgba(200,250,255,.95)"); g.addColorStop(1,"rgba(40,160,210,.85)");
+      ctx.fillStyle=g; rr(x-34,y-230,68,230,30); ctx.fill();
+      ctx.fillStyle="rgba(255,255,255,.8)"; ctx.beginPath(); ctx.ellipse(x,y-228,42,16,0,0,7); ctx.fill(); }
+  }
+  // chefe
+  drawBoss(t);
+  // portões da arena
+  if(S.boss.active){
+    for(const gx of [ARENA.left,ARENA.right]){ const x=gx-S.camX,y=980-S.camY;
+      for(let i=0;i<6;i++){ ctx.fillStyle=i%2?"rgba(110,230,245,.85)":"rgba(60,180,220,.85)";
+        ctx.beginPath(); const cx=x-30+i*13;
+        ctx.moveTo(cx,y); ctx.lineTo(cx+7,y-300-Math.sin(t*3+i)*8); ctx.lineTo(cx+14,y); ctx.closePath(); ctx.fill(); }
+    }
+  }
+  // Luma
+  drawPlayer(t);
+  // partículas e textos flutuantes
+  for(const p of S.particles){ ctx.globalAlpha=1-p.t/p.life; ctx.fillStyle=p.color;
+    ctx.beginPath(); ctx.arc(p.x-S.camX,p.y-S.camY,p.r,0,7); ctx.fill(); }
+  ctx.globalAlpha=1;
+  for(const f of S.floaters){ ctx.globalAlpha=clamp(1.7-f.t,0,1); text(f.text,f.x-S.camX,f.y-S.camY,22,f.color); }
+  ctx.globalAlpha=1;
+  ctx.restore();
+}
+function wrapText(str,x,y,maxW,size,color){
+  ctx.font="700 "+size+"px system-ui,sans-serif"; ctx.textAlign="center";
+  const words=str.split(" "); let line="",yy=y;
+  for(const w of words){ const test=line?line+" "+w:w;
+    if(ctx.measureText(test).width>maxW&&line){ ctx.lineWidth=4; ctx.strokeStyle="rgba(4,32,44,.7)";
+      ctx.strokeText(line,x,yy); ctx.fillStyle=color; ctx.fillText(line,x,yy); line=w; yy+=size+4; }
+    else line=test; }
+  ctx.lineWidth=4; ctx.strokeStyle="rgba(4,32,44,.7)"; ctx.strokeText(line,x,yy);
+  ctx.fillStyle=color; ctx.fillText(line,x,yy);
+}
+function drawBoss(t){
+  const b=S.boss; if(b.dead)return;
+  const x=b.x-S.camX,y=b.y-S.camY; if(x<-260||x>VW+260)return;
+  ctx.fillStyle="rgba(0,0,0,.25)"; ctx.beginPath(); ctx.ellipse(x,980-S.camY+5,86,15,0,0,7); ctx.fill();
+  ctx.save(); ctx.translate(x,y);
+  if(b.state==="tired")ctx.rotate(b.face*0.10+Math.sin(t*5)*0.03);
+  if(b.state==="chargeTele"||b.state==="slamTele")ctx.translate((Math.random()-0.5)*6,0);
+  ctx.translate(-x,-y);
+  const flash=b.state==="hurt"&&Math.sin(t*40)>0;
+  if(!drawSprite("boss",x,y,208,b.face<0,flash?0.55:1))text("🦈",x,y-90,130,"#fff");
+  ctx.restore();
+  if(b.state==="tired"){ for(let i=0;i<3;i++){ const a=t*4+i*2.1;
+      text("⭐",x+Math.cos(a)*58,y-228+Math.sin(a)*12,26,"#ffe27a"); }
+    text("CANSADO — SOCO!",x,y-268,24,"#ffe27a"); }
+  if(b.state==="chargeTele")text("⚠ ele vai avançar!",x,y-248,22,"#ffb0a0");
+  if(b.state==="slamTele")text("⚠ ele vai pular!",x,y-248,22,"#ffb0a0");
+  if(!b.active&&S.x>4200)text("💤 Capitão Tubarão",x,y-248,22,"#eaf7ff");
+}
+function drawPlayer(t){
+  const x=S.x-S.camX,y=S.y-S.camY;
+  ctx.fillStyle="rgba(0,0,0,.25)"; ctx.beginPath(); ctx.ellipse(x,y+4,34,9,0,0,7); ctx.fill();
+  const blink=S.invuln>0&&Math.sin(t*30)>0;
+  let name;
+  if(S.punchT>0)name=S.punchT>0.1?"punch0":"punch1";
+  else if(!S.onGround)name="run"+(S.vy<0?1:3);
+  else if(Math.abs(S.vx)>25)name="run"+(Math.floor(S.animT*7)%4);
+  else name="idle"+(Math.floor(S.animT*2.2)%4);
+  // brilho do espírito (clima Ori)
+  const g=ctx.createRadialGradient(x,y-52,4,x,y-52,86);
+  g.addColorStop(0,"rgba(255,214,150,.5)"); g.addColorStop(1,"rgba(255,214,150,0)");
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y-52,86,0,7); ctx.fill();
+  if(!drawSprite(name,x,y,104,S.face<0,blink?0.4:1))text("🦊",x,y-30,72,"#fff");
+  if(S.crystal)text("💎",x+34,y-108+Math.sin(t*3)*4,24,"#fff");
+}
+function drawHUD(t){
+  // corações + conchas
+  for(let i=0;i<S.maxHp;i++)text(i<S.hp?"❤️":"🖤",34+i*36,40,27,"#fff","center");
+  text("🐚 "+S.shellCount,36,76,24,"#ffe9b0","left");
+  if(S.doubleJump)text("🪽 pulo duplo",36,106,19,"#bff3ff","left");
+  if(S.crystal)text("💎 cristal",36,S.doubleJump?132:106,19,"#bff3ff","left");
+  // objetivo
+  if(S.objectiveT>0||mode==="play"){
+    ctx.save(); ctx.globalAlpha=mode==="play"?clamp(S.objectiveT,0,1)*0.92+0.0:0;
+    if(ctx.globalAlpha>0.02){ const small=VW<720, w=small?VW-28:Math.min(VW-240,760), oy=small?150:14, oh=small?54:44;
+      ctx.fillStyle="rgba(4,36,50,.72)"; rr(VW/2-w/2,oy,w,oh,14); ctx.fill();
+      ctx.strokeStyle="rgba(140,230,245,.6)"; ctx.lineWidth=2; rr(VW/2-w/2,oy,w,oh,14); ctx.stroke();
+      wrapText("🎯 "+objective(),VW/2,oy+(small?24:28),w-28,small?18:19,"#eafcff"); }
+    ctx.restore();
+  }
+  // barra do chefe
+  const b=S.boss;
+  if(b.active&&!b.dead){
+    const w=Math.min(VW*0.72,640),x=VW/2-w/2,y=VH-64;
+    text("🏴‍☠️ Capitão Tubarão",VW/2,y-12,24,"#ffd9a0");
+    ctx.fillStyle="rgba(0,0,0,.55)"; rr(x-4,y-4,w+8,26,13); ctx.fill();
+    const g=ctx.createLinearGradient(x,0,x+w,0); g.addColorStop(0,"#ff5f4b"); g.addColorStop(1,"#ffb03a");
+    ctx.fillStyle=g; if(b.hp>0){ rr(x,y,w*b.hp/b.maxHp,18,9); ctx.fill(); }
+    ctx.strokeStyle="rgba(255,255,255,.7)"; ctx.lineWidth=2; rr(x,y,w,18,9); ctx.stroke();
+    text(b.state==="tired"?"CANSADO — acerte o soco!":"espere ele cansar para socar",VW/2,y+44,17,"#eaf7ff");
+  }
+  // dica de contexto
+  if(mode==="play"&&!S.doubleJump&&S.x>1180&&S.x<1600&&S.y>900)
+    text("↑ caminho alto bloqueado — precisa de um poder novo",VW/2,VH-118,20,"#ffe9b0");
+}
+function panel(w,h){
+  const x=VW/2-w/2,y=VH/2-h/2;
+  ctx.fillStyle="rgba(4,34,48,.88)"; rr(x,y,w,h,26); ctx.fill();
+  ctx.strokeStyle="rgba(120,230,245,.75)"; ctx.lineWidth=3; rr(x,y,w,h,26); ctx.stroke();
+  return {x,y};
+}
+function menuList(items,cx,startY,sel){
+  menuButtons=[];
+  items.forEach((it,i)=>{
+    const w=Math.min(460,VW-70),h=58,x=cx-w/2,y=startY+i*70;
+    ctx.fillStyle=i===sel?"rgba(38,170,180,.95)":"rgba(255,255,255,.14)";
+    rr(x,y,w,h,16); ctx.fill();
+    if(i===sel){ ctx.strokeStyle="#ffe27a"; ctx.lineWidth=3; rr(x,y,w,h,16); ctx.stroke(); }
+    text(it.label,cx,y+38,24,"#fff");
+    menuButtons.push({x,y,w,h,action:it.action});
+  });
+}
+function drawMap(t){
+  ctx.fillStyle="rgba(3,26,38,.94)"; ctx.fillRect(0,0,VW,VH);
+  text("🗺 Praia das Conchas — Farol",VW/2,58,32,"#bff3ff");
+  const mx=60,my=110,mw=VW-120,mh=VH-240;
+  const X=wx=>mx+wx/WORLD_W*mw, Y=wy=>my+wy/WORLD_H*mh;
+  const g=ctx.createLinearGradient(0,my,0,my+mh); g.addColorStop(0,"#1d6e8c"); g.addColorStop(1,"#0a3d55");
+  ctx.fillStyle=g; rr(mx,my,mw,mh,20); ctx.fill();
+  ctx.strokeStyle="rgba(140,230,245,.6)"; ctx.lineWidth=2; rr(mx,my,mw,mh,20); ctx.stroke();
+  for(const p of PLATFORMS){ ctx.fillStyle=p.y<600?"#7fe3c8":"#e8cf9a";
+    rr(X(p.x),Y(p.y),Math.max(4,p.w/WORLD_W*mw),p.t==="ground"?mh-(Y(p.y)-my):7,3); ctx.fill(); }
+  if(S.shortcut){ ctx.strokeStyle="#ffcf5c"; ctx.lineWidth=5; ctx.beginPath();
+    ctx.moveTo(X(700),Y(340)); ctx.lineTo(X(520),Y(640)); ctx.stroke(); }
+  const mark=(wx,wy,label,emoji)=>{ text(emoji,X(wx),Y(wy)-8,26,"#fff"); text(label,X(wx),Y(wy)+22,16,"#eafcff"); };
+  mark(330,980,"início","🏖"); mark(NPC.x,980,"Tita","🐢");
+  mark(CRYSTAL.x,CRYSTAL.y,S.crystal?"cristal ✓":"cristal","💎");
+  mark(5450,980,S.bossDefeated?"chefe ✓":"Capitão","🦈");
+  mark(610,490,S.shortcut?"atalho aberto":"atalho (ponte)","🌉");
+  mark(5600,420,"farol","🗼");
+  // posição da Luma
+  const px=X(S.x),py=Y(S.y);
+  const gg=ctx.createRadialGradient(px,py,2,px,py,34);
+  gg.addColorStop(0,"rgba(255,200,110,.95)"); gg.addColorStop(1,"rgba(255,200,110,0)");
+  ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(px,py,34,0,7); ctx.fill();
+  text("🦊",px,py+9,30,"#fff"); text("você",px,py+36,16,"#ffe9b0");
+  text("M / ⏸ / toque para voltar",VW/2,VH-42,20,"#bff3ff");
+  menuButtons=[{x:0,y:0,w:VW,h:VH,action:()=>{mode="play";}}];
+}
+function drawOverlay(t){
+  menuButtons=[];
+  if(mode==="title"){
+    if(imgOK("finale")){ const i=IMG.finale,s=Math.max(VW/i.naturalWidth,VH/i.naturalHeight);
+      ctx.drawImage(i,(VW-i.naturalWidth*s)/2,(VH-i.naturalHeight*s)/2,i.naturalWidth*s,i.naturalHeight*s); }
+    ctx.fillStyle="rgba(3,30,44,.45)"; ctx.fillRect(0,0,VW,VH);
+    text("JWJ Produções",VW/2,64,21,"#ffe9b0");
+    text("LUMA 2",VW/2,150,86,"#fff","center",900);
+    text("Protótipo · Praia das Conchas / Farol",VW/2,196,26,"#bff3ff");
+    text("Explore, derrote o Capitão, ganhe o pulo duplo e volte pelo caminho alto!",VW/2,234,19,"#eafcff");
+    const d=loadSave();
+    const items=[
+      {label:d?"▶ Continuar":"▶ Jogar",action:()=>startFromTitle(0)},
+      {label:"↺ Novo jogo",action:()=>startFromTitle(1)},
+    ];
+    menuList(items,VW/2,Math.min(VH-240,300),menuSel);
+    text("←→ mover · ESPAÇO pular · J soco · E falar · M mapa · P pausa · T tela cheia",VW/2,VH-56,18,"#eafcff");
+    text("Celular: botões nos cantos · Controle: mover / A pular / X soco / Start pausa / Select mapa",VW/2,VH-28,17,"#bfe9f2");
+    if(imgLoaded<imgTotal)text("carregando artes… "+imgLoaded+"/"+imgTotal,VW/2,VH-86,17,"#ffe9b0");
+  }
+  else if(mode==="dialogue"){
+    const w=Math.min(VW-40,860),h=128,x=VW/2-w/2,y=VH-h-118;
+    ctx.fillStyle="rgba(4,34,48,.92)"; rr(x,y,w,h,20); ctx.fill();
+    ctx.strokeStyle="rgba(120,230,245,.8)"; ctx.lineWidth=3; rr(x,y,w,h,20); ctx.stroke();
+    if(imgOK("friend"))ctx.drawImage(IMG.friend,x+16,y+14,86,100);
+    wrapText(dlgLines[dlgI]||"",x+w/2+44,y+52,w-160,23,"#fff");
+    text("E / toque ▸  ("+(dlgI+1)+"/"+dlgLines.length+")",x+w-110,y+h-16,17,"#bff3ff");
+  }
+  else if(mode==="map")drawMap(t);
+  else if(mode==="pause"){
+    ctx.fillStyle="rgba(3,26,38,.72)"; ctx.fillRect(0,0,VW,VH);
+    const p=panel(Math.min(560,VW-40),520);
+    text("⏸ Pausa",VW/2,p.y+64,38,"#fff");
+    menuList(pauseItems(),VW/2,p.y+96,menuSel);
+    text("↑↓ + Enter / controle: direcional + A",VW/2,p.y+482,17,"#bff3ff");
+  }
+  else if(mode==="power"){
+    ctx.fillStyle="rgba(3,26,38,.55)"; ctx.fillRect(0,0,VW,VH);
+    const p=panel(Math.min(620,VW-40),430);
+    text("✨ PODER NOVO ✨",VW/2,p.y+72,30,"#ffe27a");
+    text("🪽 PULO DUPLO!",VW/2,p.y+140,52,"#fff","center",900);
+    wrapText("Aperte PULAR de novo no ar para dar o segundo pulo.",VW/2,p.y+196,520,23,"#eafcff");
+    wrapText("Agora suba pela rocha da arena e siga o caminho alto até o Cristal da Maré 💎",VW/2,p.y+256,520,21,"#bff3ff");
+    menuList([{label:"▶ Vamos lá!",action:()=>{mode="play";showObjective();}}],VW/2,p.y+318,0);
+  }
+  else if(mode==="end"){
+    if(imgOK("finale")){ const i=IMG.finale,s=Math.max(VW/i.naturalWidth,VH/i.naturalHeight);
+      ctx.drawImage(i,(VW-i.naturalWidth*s)/2,(VH-i.naturalHeight*s)/2,i.naturalWidth*s,i.naturalHeight*s); }
+    ctx.fillStyle="rgba(3,30,44,.55)"; ctx.fillRect(0,0,VW,VH);
+    const p=panel(Math.min(640,VW-40),470);
+    text("🏆 PROTÓTIPO CONCLUÍDO!",VW/2,p.y+76,40,"#ffe27a","center",900);
+    wrapText("Luma derrotou o Capitão Tubarão, pegou o Cristal da Maré pelo caminho alto e voltou pelo atalho. O loop estilo Ori funciona! 🦊💎",VW/2,p.y+128,540,21,"#fff");
+    const mm=Math.floor(S.time/60),ss=String(Math.floor(S.time%60)).padStart(2,"0");
+    text("🐚 Conchas: "+S.shellCount+"    ⏱ Tempo: "+mm+":"+ss,VW/2,p.y+222,25,"#ffe9b0");
+    text("JWJ Produções",VW/2,p.y+262,19,"#bff3ff");
+    menuList([
+      {label:"↺ Jogar de novo",action:()=>restartGame()},
+      {label:"🦊 Continuar explorando",action:()=>{mode="play";}},
+    ],VW/2,p.y+292,menuSel);
+  }
+}
+
+/* ---------- laço principal ---------- */
+let lastT=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt=(now-lastT)/1000; lastT=now;
+  dt=Math.min(dt,0.05);
+  update(dt);
+  ctx.setTransform(canvas.width/VW,0,0,canvas.height/VH,0,0);
+  const t=now/1000;
+  if(mode==="title"||mode==="end"){ drawOverlay(t); return; }
+  drawWorld(t);
+  drawHUD(t);
+  if(mode!=="play")drawOverlay(t); else menuButtons=[];
+}
+snapCam();
+requestAnimationFrame(frame);
+if("serviceWorker" in navigator){ addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{})); }
+
+/* hooks discretos de teste automatizado (não aparecem no jogo) */
+window.__LUMA2_TEST__={
+  snapshot:()=>({mode,x:Math.round(S.x),y:Math.round(S.y),hp:S.hp,doubleJump:S.doubleJump,
+    bossDefeated:S.bossDefeated,crystal:S.crystal,shortcut:S.shortcut,completed:S.completed,
+    bossActive:S.boss.active,bossState:S.boss.state,bossHp:S.boss.hp,bossX:Math.round(S.boss.x),shells:S.shellCount,checkpoint:S.checkpoint}),
+  teleport:(x,y)=>{ S.x=x; S.y=y; S.vx=0; S.vy=0; snapCam(); },
+  start:()=>{ if(mode==="title")startFromTitle(1); },
+  setInvulnerable:v=>{ S.invuln=v?9999:0; },
+  bossTired:()=>{ if(S.boss.active){S.boss.state="tired";S.boss.t=3;} },
+};
+</script>
+</body>
+</html>
