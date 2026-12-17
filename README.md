@@ -8,7 +8,7 @@
 Uma **região contínua e conectada** (6.000 × 1.200 px, câmera seguindo a Luma), sem fases
 separadas, para provar o loop de metroidvania:
 
-1. **Explorar** a Praia das Conchas andando livre para frente e para trás, conversando com a
+1. **Explorar uma região viva em 3 biomas contínuos** — **Praia das Conchas** (palmeiras, maré com espuma, rochas) → **Pântano das Lanternas** (mangues, vitórias-régias, juncos, vaga-lumes, sapo Bento, cobra e abelha) → **Rochedos do Farol** (paredões, cristais âmbar, aranha) — andando livre para frente e para trás, **escalando** a rocha da praia, o mangue gigante e o paredão do farol (↑ ↓ / analógico / botões ▲▼ no celular; PULAR solta da parede) até mirantes com conchas, conversando com a
    **Tita** (NPC amiga), coletando **conchas**, enfrentando caranguejos, tartaruga e gaivota,
    desviando de **espinhos e água** (respawn no checkpoint).
 2. Ver o **caminho alto bloqueado**: as plataformas altas ficam visíveis o tempo todo, mas o
@@ -35,6 +35,7 @@ cristal, atalho, conchas, checkpoint e posição), **pausa navegável**, **tela 
 | Ação | Teclado | Celular | Controle (gamepad) |
 |---|---|---|---|
 | Mover | ← → ou A/D | botões ◀ ▶ (canto esquerdo) | analógico / direcional |
+| Escalar rocha/mangue/paredão | ↑ ↓ ou W/S perto da parede | botões ▲ ▼ (aparecem perto da parede) | analógico ↑↓ / direcional |
 | Pular / pulo duplo | ESPAÇO, W, ↑ ou Z | botão **PULAR** | A / ✕ |
 | Soco | J, X ou K | botão **SOCO** | X / □ |
 | Falar / usar alavanca | E, F ou Enter | botão **FALAR/USAR** (aparece perto) | Y / △ |
@@ -50,9 +51,9 @@ Recomeçar do zero: menu de pausa → “Recomeçar do zero” (ou “Novo jogo�
 
 - `index.html` — o jogo inteiro (canvas, mundo, chefe, mapa, save, áudio)
 - `manifest.webmanifest` + `sw.js` — PWA instalável com cache offline
-- Artes copiadas do jogo atual: `bg-1.webp`, `finale-3.webp`, `luma25-0..3.webp`,
+- Artes copiadas do jogo atual: `bg-1.webp` (praia), `bg-6.webp` (pântano), `bg-9.webp` (rochedos), `finale-3.webp`, `luma25-0..3.webp`,
   `luma-run-0..3.webp`, `luma-punch-0..1.webp`, `boss-shark.webp`, `enemy-crab/turtle/seagull.webp`,
-  `friend-turtle.webp` e os ícones (`icon-*.png`, `apple-touch-icon.png`)
+  `friend-turtle/frog/firefly.webp` e os ícones (`icon-*.png`, `apple-touch-icon.png`)
 - `screenshots/` — capturas dos testes (não precisam ir para o repositório)
 
 ## Como publicar (repo NOVO — ainda NÃO publicado)

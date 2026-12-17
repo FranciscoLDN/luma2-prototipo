@@ -1,12 +1,13 @@
-const CACHE = "luma2-prototipo-v2-chefe-balanceado";
+const CACHE = "luma2-prototipo-v3-regiao-viva-escalada";
 const ASSETS = [
   ".", "index.html", "manifest.webmanifest",
-  "bg-1.webp", "finale-3.webp",
+  "bg-1.webp", "bg-6.webp", "bg-9.webp", "finale-3.webp",
   "luma25-0.webp", "luma25-1.webp", "luma25-2.webp", "luma25-3.webp",
   "luma-run-0.webp", "luma-run-1.webp", "luma-run-2.webp", "luma-run-3.webp",
   "luma-punch-0.webp", "luma-punch-1.webp",
   "boss-shark.webp", "enemy-crab.webp", "enemy-turtle.webp", "enemy-seagull.webp",
-  "friend-turtle.webp",
+  "enemy-snake.webp", "enemy-spider.webp", "enemy-bee.webp",
+  "friend-turtle.webp", "friend-frog.webp", "friend-firefly.webp",
   "icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"
 ];
 self.addEventListener("install", (e) => {
